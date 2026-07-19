@@ -4,6 +4,7 @@ package co.istad.productapisimpledemo.service.impl;
 import co.istad.productapisimpledemo.dto.auth.RegisterRequest;
 import co.istad.productapisimpledemo.dto.auth.RegisterResponse;
 import co.istad.productapisimpledemo.dto.user.UserResponse;
+import co.istad.productapisimpledemo.dto.user.UserUpdateRequest;
 import co.istad.productapisimpledemo.entity.Profile;
 import co.istad.productapisimpledemo.entity.User;
 import co.istad.productapisimpledemo.mapper.UserMapper;
@@ -14,7 +15,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.keycloak.admin.client.CreatedResponseUtil;
 import org.keycloak.admin.client.Keycloak;
-import org.keycloak.admin.client.resource.RoleResource;
 import org.keycloak.admin.client.resource.UserResource;
 import org.keycloak.representations.idm.ClientRepresentation;
 import org.keycloak.representations.idm.CredentialRepresentation;
@@ -151,4 +151,85 @@ public class AuthServiceImpl implements AuthService {
     // TODO:
     // update the user profile
     // only the profile owner able to update their profile
-}
+
+    public  UserResponse updateUser(String keycloakId, UserUpdateRequest request){
+
+        //update the spring side first
+         var oldUser = userRepository.findByKeycloakId(keycloakId)
+                 .orElseThrow(()-> new NoSuchElementException("User with id" + keycloakId +"not found"));
+         var oldProfile = oldUser.getProfile();
+         if (request.firstName() != null)
+             oldProfile.setFirstName(request.firstName());
+         if (request.lastName() != null)
+             oldProfile.setLastName(request.lastName());
+         if (request.gender() != null){
+             oldProfile.setGender(request.gender());
+         }
+        if (request.biography() != null){
+            oldProfile.setBio(request.biography());
+        }
+        oldUser.setProfile(oldProfile);
+        var updatedUser = userRepository.save(oldUser);
+
+        // update with keycloak side first
+
+        try {
+            var userResource = keycloak.realm(realm)
+                    .users().get(keycloakId);
+            var userRep = userResource.toRepresentation();
+
+            if (request.firstName() != null)
+                userRep.setFirstName(request.firstName());
+
+            if (request.lastName() != null)
+                userRep.setLastName(request.lastName());
+            // gender, biography
+            Map<String, List<String>> attributes = (userRep.getAttributes() != null ?
+                    new HashMap<>(userRep.getAttributes())
+                    : new HashMap<>());
+            if (request.gender() != null)
+                attributes.put("gender" , List.of(request.biography()));
+
+            userRep.setAttributes(attributes);
+            userResource.update(userRep);
+
+
+        }catch (Exception ex){
+            ex.printStackTrace();
+            log.error("Error saving user in keycloak" , ex);
+            throw new RuntimeException("Error saving user in keycloak");
+
+        }
+
+
+
+
+
+        return  null;
+    }
+
+    @Override
+    public void forgotPassword(String email){
+        try{
+            var listUserRepresentation = keycloak
+                    .realm(realm)
+                    .users()
+                    .searchByEmail(email, true);
+            if (listUserRepresentation.isEmpty()){
+                log.warn("Sending reset password to non-existent user with email: {}", email);
+                return;
+            }
+
+            String KcUserId= listUserRepresentation.getFirst().getId();
+            var userResource = keycloak.realm(realm).users().get(KcUserId);
+
+            log.info("sending reset password to user with id {}", KcUserId);
+            userResource.executeActionsEmail(List.of("UPDATE_PASSWORD"));
+        } catch (Exception e) {
+            // TODO: handle better exception
+            e.printStackTrace();
+            log.error("Error saving user in keycloak", e);
+            throw new RuntimeException("Error saving user in keycloak");
+        }
+    }
+   }
